@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CyberTruck</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    background: #101418;
+    color: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 20px;
+  }
+  h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: 0.5px; }
+  #status {
+    font-size: 14px;
+    color: #9aa5b1;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #1b2128;
+  }
+  #status.connected { color: #4ade80; }
+  #status.error { color: #f87171; }
+
+  #cameraBox {
+    width: 320px;
+    max-width: 90vw;
+    aspect-ratio: 4 / 3;
+    background: #05070a;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid #232a33;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #cameraBox img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  #cameraLabel {
+    font-size: 12px;
+    color: #6b7684;
+    margin-top: -12px;
+  }
+
+  .pad {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .row { display: flex; gap: 14px; align-items: center; }
+  button {
+    width: 96px;
+    height: 96px;
+    border-radius: 20px;
+    border: none;
+    background: #1e2530;
+    color: #eef2f6;
+    font-size: 15px;
+    font-weight: 600;
+    box-shadow: 0 2px 0 #05070a;
+    touch-action: manipulation;
+  }
+  button:active {
+    background: #2e69f2;
+    box-shadow: 0 1px 0 #05070a;
+    transform: translateY(1px);
+  }
+  #btnS { background: #3a1f22; }
+  #btnS:active { background: #d64545; }
+
+  #wifiToggle {
+    background: none;
+    border: none;
+    color: #6b7684;
+    font-size: 13px;
+    text-decoration: underline;
+    width: auto;
+    height: auto;
+    box-shadow: none;
+    padding: 4px;
+  }
+  #wifiPanel {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    width: 260px;
+    max-width: 90vw;
+    background: #1b2128;
+    border-radius: 14px;
+    padding: 16px;
+  }
+  #wifiPanel.open { display: flex; }
+  #wifiPanel input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #2a323d;
+    background: #101418;
+    color: #eef2f6;
+    font-size: 14px;
+  }
+  #wifiPanel button.action {
+    width: 100%;
+    height: auto;
+    padding: 10px;
+    border-radius: 8px;
+    background: #2e69f2;
+    font-size: 14px;
+  }
+  #wifiUpdateStatus {
+    font-size: 12px;
+    color: #9aa5b1;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<h1>CyberTruck</h1>
+<div id="status">Connecting...</div>
+
+<div id="cameraBox">
+  <img id="cameraFeed" alt="Live camera feed" style="display:none;">
+  <span id="cameraPlaceholder" style="color:#6b7684; font-size:13px;">Camera off</span>
+</div>
+<button id="cameraToggle" style="width:auto; height:auto; padding:8px 16px; font-size:13px;">Turn on camera</button>
+<div id="cameraLabel">Only works on the same Wi-Fi as the ESP32-CAM</div>
+
+<div class="pad">
+  <button id="btnF">Forward</button>
+  <div class="row">
+    <button id="btnL">Left</button>
+    <button id="btnS">Stop</button>
+    <button id="btnR">Right</button>
+  </div>
+  <button id="btnB">Backward</button>
+</div>
+
+<button id="wifiToggle">Change car's Wi-Fi</button>
+<div id="wifiPanel">
+  <input id="wifiSsidInput" type="text" placeholder="New Wi-Fi name (SSID)">
+  <input id="wifiPassInput" type="text" placeholder="New Wi-Fi password">
+  <button class="action" id="wifiSubmit">Update Wi-Fi</button>
+  <div id="wifiUpdateStatus"></div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js";
+  import { getAuth, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js";
+  import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-database.js";
+
+  // Your web app's Firebase configuration (from the Firebase console)
+  const firebaseConfig = {
+    apiKey: "AIzaSyATxWEMmsWzXgYsK-k71rcIWiGtOjkjkk4",
+    authDomain: "car-control-a9e92.firebaseapp.com",
+    databaseURL: "https://car-control-a9e92-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "car-control-a9e92"
+  };
+
+  // The Email/Password user you created in Firebase Authentication
+  const USER_EMAIL = "abc@gmail.com";
+  const USER_PASSWORD = "123456";
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getDatabase(app);
+  const commandRef = ref(db, "/car/command");
+  const wifiSsidRef = ref(db, "/car/wifiSsid");
+  const wifiPasswordRef = ref(db, "/car/wifiPassword");
+  const wifiPendingRef = ref(db, "/car/wifiPending");
+  const wifiStatusRef = ref(db, "/car/wifiStatus");
+
+  const statusEl = document.getElementById("status");
+
+  function setStatus(text, cls) {
+    statusEl.textContent = text;
+    statusEl.className = cls || "";
+  }
+
+  signInWithEmailAndPassword(auth, USER_EMAIL, USER_PASSWORD)
+    .then(() => setStatus("Connected — ready to drive", "connected"))
+    .catch((err) => setStatus("Login failed: " + err.message, "error"));
+
+  function sendCommand(cmd) {
+    set(commandRef, cmd).catch((err) => setStatus("Send failed: " + err.message, "error"));
+  }
+
+  function bindHoldButton(id, cmd) {
+    const btn = document.getElementById(id);
+
+    const press = (e) => { e.preventDefault(); sendCommand(cmd); };
+    const release = (e) => { e.preventDefault(); sendCommand("S"); };
+
+    btn.addEventListener("mousedown", press);
+    btn.addEventListener("touchstart", press, { passive: false });
+
+    btn.addEventListener("mouseup", release);
+    btn.addEventListener("mouseleave", release);
+    btn.addEventListener("touchend", release);
+    btn.addEventListener("touchcancel", release);
+  }
+
+  // Button labels are swapped from the command they send, on purpose:
+  //   "Forward" button  -> sends R (right)
+  //   "Backward" button -> sends L (left)
+  //   "Left" button     -> sends B (backward)
+  //   "Right" button    -> sends F (forward)
+  bindHoldButton("btnF", "R");
+  bindHoldButton("btnB", "L");
+  bindHoldButton("btnL", "B");
+  bindHoldButton("btnR", "F");
+
+  document.getElementById("btnS").addEventListener("click", (e) => {
+    e.preventDefault();
+    sendCommand("S");
+  });
+
+  window.addEventListener("blur", () => sendCommand("S"));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) sendCommand("S");
+  });
+
+  // ---------- Camera toggle ----------
+  const CAMERA_URL = "http://10.136.138.168:81/stream";
+  const cameraFeed = document.getElementById("cameraFeed");
+  const cameraPlaceholder = document.getElementById("cameraPlaceholder");
+  const cameraToggle = document.getElementById("cameraToggle");
+  let cameraOn = false;
+
+  cameraToggle.addEventListener("click", () => {
+    cameraOn = !cameraOn;
+    if (cameraOn) {
+      cameraFeed.src = CAMERA_URL;
+      cameraFeed.style.display = "block";
+      cameraPlaceholder.style.display = "none";
+      cameraToggle.textContent = "Turn off camera";
+    } else {
+      cameraFeed.src = "";
+      cameraFeed.style.display = "none";
+      cameraPlaceholder.style.display = "inline";
+      cameraToggle.textContent = "Turn on camera";
+    }
+  });
+
+  // ---------- Wi-Fi settings panel ----------
+  const wifiToggle = document.getElementById("wifiToggle");
+  const wifiPanel = document.getElementById("wifiPanel");
+  const wifiUpdateStatus = document.getElementById("wifiUpdateStatus");
+
+  wifiToggle.addEventListener("click", () => {
+    wifiPanel.classList.toggle("open");
+  });
+
+  document.getElementById("wifiSubmit").addEventListener("click", () => {
+    const newSsid = document.getElementById("wifiSsidInput").value.trim();
+    const newPassword = document.getElementById("wifiPassInput").value;
+
+    if (!newSsid) {
+      wifiUpdateStatus.textContent = "Enter a Wi-Fi name first.";
+      return;
+    }
+
+    wifiUpdateStatus.textContent = "Sending to car... waiting for it to try the new network (up to ~30s).";
+
+    Promise.all([
+      set(wifiSsidRef, newSsid),
+      set(wifiPasswordRef, newPassword),
+      set(wifiPendingRef, true)
+    ]).catch((err) => {
+      wifiUpdateStatus.textContent = "Failed to send: " + err.message;
+    });
+  });
+
+  onValue(wifiStatusRef, (snapshot) => {
+    const val = snapshot.val();
+    if (val) {
+      wifiUpdateStatus.textContent = "Car reported: " + val;
+    }
+  });
+</script>
+
+</body>
+</html>
